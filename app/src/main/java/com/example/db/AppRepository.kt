@@ -147,4 +147,20 @@ class AppRepository(
             ApiResponse(code = 9999, success = false, message = "同步服务器订单失败: ${e.localizedMessage}")
         }
     }
+
+    suspend fun uploadPhoto(fileName: String, base64Data: String, sizeKb: Int): ApiResponse<String> {
+        return try {
+            api.uploadPhoto(com.example.network.UploadPhotoRequest(fileName, base64Data, sizeKb))
+        } catch (e: Exception) {
+            ApiResponse(code = 9999, success = false, message = "图片服务器上传失败: ${e.localizedMessage}")
+        }
+    }
+
+    suspend fun storeLocationCoords(email: String, latitude: Double, longitude: Double): ApiResponse<String> {
+        return try {
+            api.saveLocationCoords(com.example.network.StoreLocationRequest(email, latitude, longitude))
+        } catch (e: Exception) {
+            ApiResponse(code = 9999, success = false, message = "同步经纬坐标到服务器失败: ${e.localizedMessage}")
+        }
+    }
 }

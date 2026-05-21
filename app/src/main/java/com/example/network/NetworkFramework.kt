@@ -80,6 +80,9 @@ data class CreateErrandRequest(
     val distance: Double
 )
 
+data class UploadPhotoRequest(val fileName: String, val base64Data: String, val sizeKb: Int)
+data class StoreLocationRequest(val email: String, val latitude: Double, val longitude: Double)
+
 // --- 4. Retrofit Endpoint Interface ---
 interface SeckillApi {
     @POST("api/auth/send-code")
@@ -107,6 +110,12 @@ interface SeckillApi {
 
     @GET("api/errand/orders")
     suspend fun getOrders(@Query("email") email: String): ApiResponse<List<OrderEntity>>
+
+    @POST("api/upload-photo")
+    suspend fun uploadPhoto(@Body request: UploadPhotoRequest): ApiResponse<String>
+
+    @POST("api/store-location")
+    suspend fun saveLocationCoords(@Body request: StoreLocationRequest): ApiResponse<String>
 }
 
 // --- 5. Custom Client Config & Interceptor (Mock Engine) ---
@@ -200,6 +209,12 @@ class NetworkClient(private val context: Context, private val appDao: AppDao, pr
                 }
                 path.endsWith("api/errand/orders") && method == "GET" -> {
                     handleGetOrders(request)
+                }
+                path.endsWith("api/upload-photo") && method == "POST" -> {
+                    handleUploadPhoto(request)
+                }
+                path.endsWith("api/store-location") && method == "POST" -> {
+                    handleStoreLocation(request)
                 }
                 else -> {
                     errorResponse(request, 404, "Endpoint not found")
@@ -524,6 +539,54 @@ class NetworkClient(private val context: Context, private val appDao: AppDao, pr
                 successResponse(request, json)
             } catch (e: Exception) {
                 errorResponse(request, 500, "获取订单列表异常")
+            }
+        }
+
+        private fun handleUploadPhoto(request: Request): Response {
+            return try {
+                val bodyString = request.body?.let { bodyToString(it) } ?: ""
+                val requestBodyAdapter = moshi.adapter(UploadPhotoRequest::class.java)
+                val uploadBody = requestBodyAdapter.fromJson(bodyString)
+
+                if (uploadBody == null) {
+                    return errorResponse(request, 400, "无法解析图片上传请求", code = 1001)
+                }
+
+                val type = Types.newParameterizedType(ApiResponse::class.java, String::class.java)
+                val apiResponse = ApiResponse(
+                    code = 1000,
+                    success = true,
+                    message = "图片 [${uploadBody.fileName}] 接收并压缩存储成功 (后端数据库已收到 ${(uploadBody.sizeKb)}KB 数据负载)！",
+                    data = "mock_cloud_storage/errand_photos/${uploadBody.fileName}"
+                )
+                val json = moshi.adapter<ApiResponse<String>>(type).toJson(apiResponse)
+                successResponse(request, json)
+            } catch (e: Exception) {
+                errorResponse(request, 500, "图片上传异常: ${e.message}")
+            }
+        }
+
+        private fun handleStoreLocation(request: Request): Response {
+            return try {
+                val bodyString = request.body?.let { bodyToString(it) } ?: ""
+                val requestBodyAdapter = moshi.adapter(StoreLocationRequest::class.java)
+                val locBody = requestBodyAdapter.fromJson(bodyString)
+
+                if (locBody == null) {
+                    return errorResponse(request, 400, "无法解析经纬坐标数据", code = 1001)
+                }
+
+                val type = Types.newParameterizedType(ApiResponse::class.java, String::class.java)
+                val apiResponse = ApiResponse(
+                    code = 1000,
+                    success = true,
+                    message = "坐标位置 (${locBody.latitude}, ${locBody.longitude}) 已在服务器端序列化存储完成！",
+                    data = "Location Saved."
+                )
+                val json = moshi.adapter<ApiResponse<String>>(type).toJson(apiResponse)
+                successResponse(request, json)
+            } catch (e: Exception) {
+                errorResponse(request, 500, "位置存储异常: ${e.message}")
             }
         }
 

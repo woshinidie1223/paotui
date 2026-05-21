@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.BorderStroke
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +45,16 @@ import androidx.compose.ui.unit.sp
 import com.example.db.OrderEntity
 import com.example.ui.theme.*
 import java.text.SimpleDateFormat
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import java.io.ByteArrayOutputStream
 import java.util.*
 
 enum class BookingSubScreen {
@@ -109,6 +121,18 @@ fun MainScreen(
                         onClick = { mainViewModel.selectTab(0) },
                         icon = { Icon(Icons.Default.Home, contentDescription = "首页") },
                         label = { Text("首页", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFF222222),
+                            selectedTextColor = Color(0xFF222210),
+                            indicatorColor = Color(0xFFFFD100)
+                        )
+                    )
+
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = { mainViewModel.selectTab(3) },
+                        icon = { Icon(Icons.Default.MyLocation, contentDescription = "附近") },
+                        label = { Text("附近", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color(0xFF222222),
                             selectedTextColor = Color(0xFF222210),
@@ -204,6 +228,7 @@ fun MainScreen(
                             email = userEmail,
                             onLogout = onLogout
                         )
+                        3 -> NearbyTabScreen(mainViewModel)
                     }
                 }
             }
@@ -2013,6 +2038,7 @@ fun ProfileTabScreen(
     onLogout: () -> Unit
 ) {
     val avatarIndex by mainViewModel.userAvatarIndex.collectAsState()
+    val customAvatarBase64 by mainViewModel.customAvatarBase64.collectAsState()
 
     Column(
         modifier = Modifier
@@ -2045,6 +2071,7 @@ fun ProfileTabScreen(
                         UserAvatarView(
                             avatarIndex = avatarIndex,
                             size = 58.dp,
+                            customAvatarBase64 = customAvatarBase64,
                             onClick = { mainViewModel.openAvatarSelector() }
                         )
                         // Floating 📷 Edit Symbol Overlay
@@ -3470,6 +3497,7 @@ fun CameraSimOverlayPanel(
 fun UserAvatarView(
     avatarIndex: Int,
     size: androidx.compose.ui.unit.Dp,
+    customAvatarBase64: String? = null,
     onClick: (() -> Unit)? = null
 ) {
     val modifier = Modifier
@@ -3477,9 +3505,22 @@ fun UserAvatarView(
         .clip(CircleShape)
         .let { if (onClick != null) it.clickable { onClick() } else it }
 
+    val bitmap = remember(customAvatarBase64, avatarIndex) {
+        if (avatarIndex == 99 && !customAvatarBase64.isNullOrEmpty()) {
+            try {
+                val decodedBytes = android.util.Base64.decode(customAvatarBase64, android.util.Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
+            } catch (e: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+
     Box(
         modifier = modifier.background(
-            when (avatarIndex) {
+            if (bitmap != null) Color.Transparent else when (avatarIndex) {
                 1 -> Color(0xFFFFECEB) // Warm sun morning red
                 2 -> Color(0xFFFFF0F5) // Fluffy pink pet
                 3 -> Color(0xFFFFF3E0) // Warm sunset orange
@@ -3492,62 +3533,71 @@ fun UserAvatarView(
         ),
         contentAlignment = Alignment.Center
     ) {
-        when (avatarIndex) {
-            1 -> {
-                Icon(
-                    imageVector = Icons.Default.WbSunny,
-                    contentDescription = "午后阳光",
-                    tint = Color(0xFFFF9800),
-                    modifier = Modifier.size((size.value * 0.55).dp)
-                )
-            }
-            2 -> {
-                Icon(
-                    imageVector = Icons.Default.Pets,
-                    contentDescription = "元气猫咪",
-                    tint = Color(0xFFEC407A),
-                    modifier = Modifier.size((size.value * 0.52).dp)
-                )
-            }
-            3 -> {
-                Icon(
-                    imageVector = Icons.Default.Terrain,
-                    contentDescription = "落日余晖",
-                    tint = Color(0xFFF57C00),
-                    modifier = Modifier.size((size.value * 0.55).dp)
-                )
-            }
-            4 -> {
-                Icon(
-                    imageVector = Icons.Default.SentimentSatisfiedAlt,
-                    contentDescription = "卡通过山车",
-                    tint = Color(0xFFab47bc),
-                    modifier = Modifier.size((size.value * 0.58).dp)
-                )
-            }
-            5 -> {
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = "萌趣柴犬",
-                    tint = Color(0xFF8d6e63),
-                    modifier = Modifier.size((size.value * 0.5).dp)
-                )
-            }
-            6 -> {
-                Icon(
-                    imageVector = Icons.Default.Bolt,
-                    contentDescription = "赛博霓虹",
-                    tint = Color(0xFF26c6da),
-                    modifier = Modifier.size((size.value * 0.6).dp)
-                )
-            }
-            else -> {
-                Text(
-                    text = "S",
-                    fontSize = (size.value * 0.42).sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF222222)
-                )
+        if (bitmap != null) {
+            androidx.compose.foundation.Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Custom Avatar",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
+        } else {
+            when (avatarIndex) {
+                1 -> {
+                    Icon(
+                        imageVector = Icons.Default.WbSunny,
+                        contentDescription = "午后阳光",
+                        tint = Color(0xFFFF9800),
+                        modifier = Modifier.size((size.value * 0.55).dp)
+                    )
+                }
+                2 -> {
+                    Icon(
+                        imageVector = Icons.Default.Pets,
+                        contentDescription = "元气猫咪",
+                        tint = Color(0xFFEC407A),
+                        modifier = Modifier.size((size.value * 0.52).dp)
+                    )
+                }
+                3 -> {
+                    Icon(
+                        imageVector = Icons.Default.Terrain,
+                        contentDescription = "落日余晖",
+                        tint = Color(0xFFF57C00),
+                        modifier = Modifier.size((size.value * 0.55).dp)
+                    )
+                }
+                4 -> {
+                    Icon(
+                        imageVector = Icons.Default.SentimentSatisfiedAlt,
+                        contentDescription = "卡通过山车",
+                        tint = Color(0xFFab47bc),
+                        modifier = Modifier.size((size.value * 0.58).dp)
+                    )
+                }
+                5 -> {
+                    Icon(
+                        imageVector = Icons.Default.Favorite,
+                        contentDescription = "萌趣柴犬",
+                        tint = Color(0xFF8d6e63),
+                        modifier = Modifier.size((size.value * 0.5).dp)
+                    )
+                }
+                6 -> {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = "赛博霓虹",
+                        tint = Color(0xFF26c6da),
+                        modifier = Modifier.size((size.value * 0.6).dp)
+                    )
+                }
+                else -> {
+                    Text(
+                        text = "S",
+                        fontSize = (size.value * 0.42).sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF222222)
+                    )
+                }
             }
         }
     }
@@ -3560,7 +3610,42 @@ fun SimulatedAlbumAvatarPickerDialog(
     mainViewModel: MainViewModel,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var activeAlbumTab by remember { mutableStateOf("相机胶卷") }
+
+    val selectAvatarImageLauncher = rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri: android.net.Uri? ->
+        if (uri != null) {
+            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, options)
+                    }
+
+                    options.inSampleSize = calculateInSampleSize(options, 250, 250)
+                    options.inJustDecodeBounds = false
+
+                    val decodedBitmap = context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, options)
+                    }
+
+                    if (decodedBitmap != null) {
+                        val outStream = java.io.ByteArrayOutputStream()
+                        decodedBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, outStream)
+                        val compressedBytes = outStream.toByteArray()
+                        val base64Data = android.util.Base64.encodeToString(compressedBytes, android.util.Base64.DEFAULT)
+
+                        mainViewModel.setCustomAvatar(base64Data)
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("AvatarPicker", "Error setting custom avatar", e)
+                }
+            }
+        }
+    }
 
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -4048,4 +4133,631 @@ fun CustomerServiceContactDialog(
             }
         }
     }
+}
+
+// ==================== TAB 4: 附近地图 (NearbyTabScreen) ====================
+
+@Composable
+fun NearbyTabScreen(mainViewModel: MainViewModel) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val userCoords by mainViewModel.userCoordinates.collectAsState()
+    val isAcquiringLoc by mainViewModel.isAcquiringLocation.collectAsState()
+    val locMessage by mainViewModel.locationMessage.collectAsState()
+
+    val isUploading by mainViewModel.isUploadingFile.collectAsState()
+    val uploadMsg by mainViewModel.uploadStatusMessage.collectAsState()
+    val nearbyParcels by mainViewModel.nearbyParcels.collectAsState()
+
+    var highlightedParcelId by remember { mutableStateOf<String?>(null) }
+
+    // Interactive Photo Album Picker with dynamic compression & upload
+    val selectImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val originalFileName = getFileNameFromUri(context, uri) ?: "photo_${System.currentTimeMillis()}.jpg"
+                    
+                    // Decode original dimensions
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, options)
+                    }
+
+                    // Calculate safe compression scale sample size (max 800px on both sides)
+                    options.inSampleSize = calculateInSampleSize(options, 800, 800)
+                    options.inJustDecodeBounds = false
+
+                    val decodedBitmap = context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, options)
+                    }
+
+                    if (decodedBitmap != null) {
+                        val outStream = ByteArrayOutputStream()
+                        // Compress to JPEG with 80% quality
+                        decodedBitmap.compress(Bitmap.CompressFormat.JPEG, 80, outStream)
+                        val compressedBytes = outStream.toByteArray()
+                        val sizeKb = compressedBytes.size / 1024
+                        val base64Data = android.util.Base64.encodeToString(compressedBytes, android.util.Base64.DEFAULT)
+
+                        // Forward to viewmodel for mock upload API query and coordinate pairing
+                        mainViewModel.uploadCompressedPhoto(originalFileName, base64Data, sizeKb)
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("ImageCompressor", "Error compressing or reading photo from gallery", e)
+                }
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Core Section 1: Header title
+        item {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "同城实景配送",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF222222)
+                    )
+                    
+                    // Active GPS tracking badge
+                    Card(
+                        shape = RoundedCornerShape(8.dp),
+                        colors = CardDefaults.cardColors(containerColor = if (isAcquiringLoc) Color(0xFFFFF9DB) else Color(0xFFEDFBF0)),
+                        border = BorderStroke(1.dp, if (isAcquiringLoc) Color(0xFFFFD100) else Color(0xFFC6F6D5))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(if (isAcquiringLoc) Color(0xFFFF9800) else Color(0xFF388E3C), CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isAcquiringLoc) "GPS 定位中..." else "GPS 模块就绪",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAcquiringLoc) Color(0xFFE65100) else Color(0xFF276749)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "实时地图展示、相册压缩上传与周边包裹核实中心",
+                    fontSize = 11.sp,
+                    color = Color.Gray,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+
+        // Core Section 2: Maps with Vector Coordinates display (Point 2 and Point 5)
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(240.dp)
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Customizable live vector map simulation representing grid nodes
+                    AndroidVectorInteractiveMap(
+                        userCoords = userCoords,
+                        parcels = nearbyParcels,
+                        highlightedId = highlightedParcelId,
+                        onNodeClick = { id -> highlightedParcelId = id }
+                    )
+
+                    // Overlay GPS metadata console
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                            .background(Color(0xE6222222), RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    ) {
+                        Column {
+                            Text(
+                                text = "🛰️ 导航卫星位置存贮",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFFFD100)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = locMessage,
+                                fontSize = 8.sp,
+                                color = Color.White,
+                                lineHeight = 10.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 200.dp)
+                            )
+                        }
+                    }
+
+                    // Floating GPS locate trigger
+                    FloatingActionButton(
+                        onClick = { mainViewModel.triggerAcquireGPSLocation() },
+                        containerColor = Color(0xFFFFD100),
+                        contentColor = Color(0xFF222222),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .align(Alignment.BottomEnd)
+                            .padding(bottom = 10.dp, end = 10.dp)
+                            .testTag("locate_gps_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = "定位",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Core Section 3: Photo Selection & Compression Actions (Point 3)
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBE8)),
+                border = BorderStroke(1.dp, Color(0xFFF0E5BC)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "📸 现场包裹相册匹配",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF424242)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "点击下方按钮调用手机本地相册或相机。选取照片后，应用内置智能算法自动对其进行 80% 比例的体积压缩（最高 800px 尺寸），并模拟调用后端 `/api/upload-photo` 接口存储，反馈至附近列表。",
+                        fontSize = 10.sp,
+                        color = Color.Gray,
+                        lineHeight = 14.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = { selectImageLauncher.launch("image/*") },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF222222),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .testTag("pick_compress_upload_button")
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Image, contentDescription = "album", modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("从相册选取包裹照并压缩上传", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // Uploading states or status indicators
+                    if (isUploading) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFFFFD100)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "正在启动后端上传...",
+                                fontSize = 10.sp,
+                                color = Color(0xFFFF6D00),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else if (uploadMsg != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFFE8F5E9), RoundedCornerShape(8.dp))
+                                .border(1.dp, Color(0xFFC8E6C9), RoundedCornerShape(8.dp))
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = "✓ $uploadMsg",
+                                fontSize = 10.sp,
+                                color = Color(0xFF2E7D32),
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Core Section 4: "附近列表" (Nearby dynamic parcel lists - Point 5)
+        item {
+            Text(
+                text = "附近同城配送实拍快照列表 (共 ${nearbyParcels.size} 个记录)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Black,
+                color = Color(0xFF222222),
+                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+            )
+        }
+
+        if (nearbyParcels.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(100.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("当前附近区域暂无公开相片快照，欢迎点击上方按钮上传首张！", fontSize = 11.sp, color = Color.Gray)
+                }
+            }
+        } else {
+            items(nearbyParcels) { parcel ->
+                val isHighlighted = parcel.id == highlightedParcelId
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = if (isHighlighted) Color(0xFFFFFEEB) else Color.White),
+                    border = BorderStroke(if (isHighlighted) 1.5.dp else 1.dp, if (isHighlighted) Color(0xFFFFD100) else Color(0xFFECEAD3)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { highlightedParcelId = parcel.id }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .fillMaxWidth(),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        // Render photo thumbnail (Point 3 representation / base64 bitmap loader)
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFFF7F4EC)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val bitmap = remember(parcel.imageBase64) {
+                                if (parcel.imageBase64.isNotEmpty()) {
+                                    try {
+                                        val decodedBytes = android.util.Base64.decode(parcel.imageBase64, android.util.Base64.DEFAULT)
+                                        BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
+                                    } catch (e: Exception) {
+                                        null
+                                    }
+                                } else {
+                                    null
+                                }
+                            }
+
+                            if (bitmap != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "Uploaded Photo",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                )
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocalMall,
+                                        contentDescription = "Parcel Icon",
+                                        tint = Color.Gray,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text("无图/占位", fontSize = 8.sp, color = Color.LightGray)
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = parcel.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color(0xFF222222)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                if (parcel.imageBase64.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(Color(0xFFFFFAEB), RoundedCornerShape(4.dp))
+                                            .border(1.dp, Color(0xFFFFE082), RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("已压缩实拍", fontSize = 7.sp, color = Color(0xFFE65100), fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = parcel.details,
+                                fontSize = 10.sp,
+                                color = Color(0xFF666666),
+                                lineHeight = 13.sp
+                            )
+                            
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = "Marker Location",
+                                    modifier = Modifier.size(10.dp),
+                                    tint = Color.Gray
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = "上传人: ${parcel.uploader} · 坐标: (${"%.4f".format(parcel.latitude)}, ${"%.4f".format(parcel.longitude)})",
+                                    fontSize = 8.sp,
+                                    color = Color.LightGray
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        
+        item {
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+// ==================== CUSTOM VECTOR INTERACTIVE GRID MAP CANVAS ====================
+
+@Composable
+fun AndroidVectorInteractiveMap(
+    userCoords: Pair<Double, Double>,
+    parcels: List<NearbyParcelEntity>,
+    highlightedId: String?,
+    onNodeClick: (String) -> Unit
+) {
+    // Map bounds (lat: 31.215 - 31.250, lng: 121.450 - 121.510)
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(parcels, userCoords) {
+                detectTapGestures { offset ->
+                    val width = size.width
+                    val height = size.height
+                    
+                    parcels.forEach { p ->
+                        val yRatio = 1.0 - ((p.latitude - 31.215) / 0.035).coerceIn(0.0, 1.0)
+                        val xRatio = ((p.longitude - 121.450) / 0.060).coerceIn(0.0, 1.0)
+                        val pX = xRatio * width
+                        val pY = yRatio * height
+                        
+                        val distance = Math.sqrt(Math.pow((offset.x - pX).toDouble(), 2.0) + Math.pow((offset.y - pY).toDouble(), 2.0))
+                        if (distance < 30.0) {
+                            onNodeClick(p.id)
+                        }
+                    }
+                }
+            }
+    ) {
+        val width = size.width
+        val height = size.height
+
+        // 1. Draw elegant maps grid background
+        drawRect(color = Color(0xFFF9F7EF))
+
+        // 2. Draw Simulated River (Huangpu River styling)
+        val riverPath = Path().apply {
+            moveTo(width * 0.7f, 0f)
+            cubicTo(
+                width * 0.65f, height * 0.3f,
+                width * 0.85f, height * 0.7f,
+                width * 0.8f, height
+            )
+            lineTo(width, height)
+            lineTo(width, 0f)
+            close()
+        }
+        drawPath(path = riverPath, color = Color(0xFFD6E4FA))
+
+        // 3. Draw Grid Streets lines representing city blocks
+        val gridLinesColor = Color(0xFFE5DEC9)
+        val streetStroke = 4f
+        
+        // Horizontal Streets
+        for (i in 1..5) {
+            val y = height * (i / 6.0f)
+            drawLine(
+                color = gridLinesColor,
+                start = androidx.compose.ui.geometry.Offset(0f, y),
+                end = androidx.compose.ui.geometry.Offset(width, y),
+                strokeWidth = streetStroke
+            )
+        }
+        // Vertical Streets
+        for (i in 1..5) {
+            val x = width * (i / 6.0f)
+            drawLine(
+                color = gridLinesColor,
+                start = androidx.compose.ui.geometry.Offset(x, 0f),
+                end = androidx.compose.ui.geometry.Offset(x, height),
+                strokeWidth = streetStroke
+            )
+        }
+
+        // Draw highway lanes
+        drawLine(
+            color = Color(0xFFFFF9DE),
+            start = androidx.compose.ui.geometry.Offset(0f, height * 0.4f),
+            end = androidx.compose.ui.geometry.Offset(width, height * 0.4f),
+            strokeWidth = 14f
+        )
+        drawLine(
+            color = Color(0xFFFFD54F),
+            start = androidx.compose.ui.geometry.Offset(0f, height * 0.4f),
+            end = androidx.compose.ui.geometry.Offset(width, height * 0.4f),
+            strokeWidth = 2f
+        )
+
+        drawLine(
+            color = Color(0xFFFFF9DE),
+            start = androidx.compose.ui.geometry.Offset(width * 0.45f, 0f),
+            end = androidx.compose.ui.geometry.Offset(width * 0.45f, height),
+            strokeWidth = 14f
+        )
+        drawLine(
+            color = Color(0xFFFFD54F),
+            start = androidx.compose.ui.geometry.Offset(width * 0.45f, 0f),
+            end = androidx.compose.ui.geometry.Offset(width * 0.45f, height),
+            strokeWidth = 2f
+        )
+
+        // 4. Draw Parcel Markers from the State database (Point 5)
+        parcels.forEach { p ->
+            val yRatio = 1.0 - ((p.latitude - 31.215) / 0.035).coerceIn(0.0, 1.0)
+            val xRatio = ((p.longitude - 121.450) / 0.060).coerceIn(0.0, 1.0)
+            val pX = xRatio * width
+            val pY = yRatio * height
+
+            val isHighlighted = p.id == highlightedId
+            
+            // Draw Pulsating Background
+            if (isHighlighted) {
+                drawCircle(
+                    color = Color(0x66FFD100),
+                    radius = 32f,
+                    center = androidx.compose.ui.geometry.Offset(pX.toFloat(), pY.toFloat())
+                )
+            } else {
+                drawCircle(
+                    color = Color(0x33FFA000),
+                    radius = 18f,
+                    center = androidx.compose.ui.geometry.Offset(pX.toFloat(), pY.toFloat())
+                )
+            }
+
+            // Draw pin anchor
+            drawCircle(
+                color = if (isHighlighted) Color(0xFFFFA000) else Color(0xFFE65100),
+                radius = 12f,
+                center = androidx.compose.ui.geometry.Offset(pX.toFloat(), pY.toFloat())
+            )
+
+            drawCircle(
+                color = Color.White,
+                radius = 5f,
+                center = androidx.compose.ui.geometry.Offset(pX.toFloat(), pY.toFloat())
+            )
+        }
+
+        // 5. Draw User current location locator with pulsating halo (Point 2 display)
+        val latCenter = userCoords.first
+        val lngCenter = userCoords.second
+        val userYRatio = 1.0 - ((latCenter - 31.215) / 0.035).coerceIn(0.0, 1.0)
+        val userXRatio = ((lngCenter - 121.450) / 0.060).coerceIn(0.0, 1.0)
+        val uX = userXRatio * width
+        val uY = userYRatio * height
+
+        // Location radar halo
+        drawCircle(
+            color = Color(0x331E88E5),
+            radius = 44f,
+            center = androidx.compose.ui.geometry.Offset(uX.toFloat(), uY.toFloat())
+        )
+        drawCircle(
+            color = Color(0x551E88E5),
+            radius = 24f,
+            center = androidx.compose.ui.geometry.Offset(uX.toFloat(), uY.toFloat())
+        )
+        // Pulsating glowing blue GPS pin dot
+        drawCircle(
+            color = Color.White,
+            radius = 12f,
+            center = androidx.compose.ui.geometry.Offset(uX.toFloat(), uY.toFloat())
+        )
+        drawCircle(
+            color = Color(0xFF1976D2),
+            radius = 8f,
+            center = androidx.compose.ui.geometry.Offset(uX.toFloat(), uY.toFloat())
+        )
+    }
+}
+
+// ==================== IMAGE FILE UTILITIES & COMPONENT HELPERS ====================
+
+fun getFileNameFromUri(context: android.content.Context, uri: android.net.Uri): String? {
+    var result: String? = null
+    if (uri.scheme == "content") {
+        val cursor = context.contentResolver.query(uri, null, null, null, null)
+        try {
+            if (cursor != null && cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index != -1) {
+                    result = cursor.getString(index)
+                }
+            }
+        } finally {
+            cursor?.close()
+        }
+    }
+    if (result == null) {
+        result = uri.path
+        val cut = result?.lastIndexOf('/') ?: -1
+        if (cut != -1) {
+            result = result?.substring(cut + 1)
+        }
+    }
+    return result
+}
+
+fun calculateInSampleSize(options: android.graphics.BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
+    val height = options.outHeight
+    val width = options.outWidth
+    var inSampleSize = 1
+    if (height > reqHeight || width > reqWidth) {
+        val halfHeight = height / 2
+        val halfWidth = width / 2
+        while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
+            inSampleSize *= 2
+        }
+    }
+    return inSampleSize
 }

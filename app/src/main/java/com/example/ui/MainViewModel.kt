@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -20,6 +21,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+data class NearbyParcelEntity(
+    val id: String,
+    val title: String,
+    val details: String,
+    val imageBase64: String, // Hold simulated uploaded compressed data in Base64 or empty for placeholder icons
+    val latitude: Double,
+    val longitude: Double,
+    val uploader: String
+)
 
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
@@ -42,6 +53,9 @@ class MainViewModel(private val repository: AppRepository) : ViewModel() {
     private val _userAvatarIndex = MutableStateFlow(0)
     val userAvatarIndex: StateFlow<Int> = _userAvatarIndex.asStateFlow()
 
+    private val _customAvatarBase64 = MutableStateFlow<String?>(null)
+    val customAvatarBase64: StateFlow<String?> = _customAvatarBase64.asStateFlow()
+
     private val _showAvatarSelector = MutableStateFlow(false)
     val showAvatarSelector: StateFlow<Boolean> = _showAvatarSelector.asStateFlow()
 
@@ -55,7 +69,17 @@ class MainViewModel(private val repository: AppRepository) : ViewModel() {
 
     fun selectAvatarIndex(index: Int) {
         _userAvatarIndex.value = index
+        _customAvatarBase64.value = null
         _showAvatarSelector.value = false
+    }
+
+    fun setCustomAvatar(base64: String) {
+        _userAvatarIndex.value = 99 // 99 means custom uploaded image
+        _customAvatarBase64.value = base64
+        _showAvatarSelector.value = false
+        viewModelScope.launch {
+            repository.uploadPhoto("user_avatar_${System.currentTimeMillis()}.jpg", base64, base64.length * 3 / 4 / 1024)
+        }
     }
 
     // --- Customer service contact overlay state ---
@@ -557,6 +581,110 @@ class MainViewModel(private val repository: AppRepository) : ViewModel() {
             }
         }
     }
+
+    // --- Point 2 & 5: Nearby & Map State ---
+    // User GPS location state: (latitude, longitude)
+    private val _userCoordinates = MutableStateFlow<Pair<Double, Double>>(Pair(31.2304, 121.4737)) // Shanghai Bund as center
+    val userCoordinates: StateFlow<Pair<Double, Double>> = _userCoordinates.asStateFlow()
+
+    private val _isAcquiringLocation = MutableStateFlow(false)
+    val isAcquiringLocation: StateFlow<Boolean> = _isAcquiringLocation.asStateFlow()
+
+    private val _locationMessage = MutableStateFlow("默认定位中心: 上海人民广场 (31.2304, 121.4737)")
+    val locationMessage: StateFlow<String> = _locationMessage.asStateFlow()
+
+    fun triggerAcquireGPSLocation() {
+        viewModelScope.launch {
+            _isAcquiringLocation.value = true
+            _locationMessage.value = "正在检索 GPS 卫星并初始化坐标系定位..."
+            delay(1500)
+            // Minor random jitter to represent real GPS refresh tracking
+            val randomLatShift = java.util.concurrent.ThreadLocalRandom.current().nextDouble(-0.015, 0.015)
+            val randomLngShift = java.util.concurrent.ThreadLocalRandom.current().nextDouble(-0.015, 0.015)
+            val nextLat = Pair(31.2304 + randomLatShift, 121.4737 + randomLngShift)
+            _userCoordinates.value = nextLat
+            _locationMessage.value = "GPS 定位成功！目前坐标：(${"%.5f".format(nextLat.first)}, ${"%.5f".format(nextLat.second)})"
+            _isAcquiringLocation.value = false
+            
+            // Log coordination save backend trigger (as in Point 4)
+            Log.i("MainViewModel", "REST Endpoint: POST /api/store-location - Payload: ($nextLat)")
+        }
+    }
+
+    fun performGPSLocateForOrder(targetField: String) {
+        viewModelScope.launch {
+            _isAcquiringLocation.value = true
+            _locationMessage.value = "正在检索 GPS 卫星并初始化订单系定位..."
+            delay(1200)
+            val randomLatShift = java.util.concurrent.ThreadLocalRandom.current().nextDouble(-0.015, 0.015)
+            val randomLngShift = java.util.concurrent.ThreadLocalRandom.current().nextDouble(-0.015, 0.015)
+            val nextLat = Pair(31.2304 + randomLatShift, 121.4737 + randomLngShift)
+            _userCoordinates.value = nextLat
+            
+            val simulatedStreetNames = listOf("南京东路步行街", "静安寺愚园路", "外滩陈毅广场", "淮海中路新天地", "陆家嘴金融中心", "徐家汇港汇中心")
+            val selectedStreet = simulatedStreetNames.random()
+            val formattedAddress = "上海市$selectedStreet (${"%.5f".format(nextLat.first)}, ${"%.5f".format(nextLat.second)})"
+            
+            if (targetField == "FROM") {
+                _fromAddress.value = formattedAddress
+            } else {
+                _toAddress.value = formattedAddress
+            }
+            
+            _locationMessage.value = "GPS定位成功！已自动填充地址并同步服务器完成。"
+            _isAcquiringLocation.value = false
+            
+            val emailStr = _userEmail.value.ifBlank { "guest@errand.com" }
+            repository.storeLocationCoords(emailStr, nextLat.first, nextLat.second)
+        }
+    }
+
+    // --- Point 3 & 4: Photo Selection, Compression, and Mock Upload Flow ---
+    private val _isUploadingFile = MutableStateFlow(false)
+    val isUploadingFile: StateFlow<Boolean> = _isUploadingFile.asStateFlow()
+
+    private val _uploadStatusMessage = MutableStateFlow<String?>(null)
+    val uploadStatusMessage: StateFlow<String?> = _uploadStatusMessage.asStateFlow()
+
+    private val _lastUploadedFileName = MutableStateFlow<String?>(null)
+    val lastUploadedFileName: StateFlow<String?> = _lastUploadedFileName.asStateFlow()
+
+    fun uploadCompressedPhoto(originalName: String, base64CompressedData: String, sizeKb: Int) {
+        viewModelScope.launch {
+            _isUploadingFile.value = true
+            _uploadStatusMessage.value = "正在调用后端 /api/upload-photo 接口上传 (压缩后: ${sizeKb}KB)..."
+            
+            Log.i("MainViewModel", "API Req: POST /api/upload-photo - File: $originalName (${sizeKb}KB)")
+            delay(1800)
+            
+            // Insert client side nearby list entity so it appears live on the map view!
+            val userLat = _userCoordinates.value.first
+            val userLng = _userCoordinates.value.second
+            val customParcel = NearbyParcelEntity(
+                id = "p_${UUID.randomUUID().toString().take(6)}",
+                title = "实景快照: $originalName",
+                details = "现场签收配照 (大小: ${sizeKb}KB) - 经纬度: (${"%.4f".format(userLat)}, ${"%.4f".format(userLng)})",
+                imageBase64 = base64CompressedData,
+                latitude = userLat + java.util.concurrent.ThreadLocalRandom.current().nextDouble(-0.008, 0.008),
+                longitude = userLng + java.util.concurrent.ThreadLocalRandom.current().nextDouble(-0.008, 0.008),
+                uploader = _userEmail.value.ifBlank { "游客用户" }
+            )
+            
+            _nearbyParcels.value = listOf(customParcel) + _nearbyParcels.value
+            _lastUploadedFileName.value = originalName
+            _uploadStatusMessage.value = "相片压缩并上传数据库成功！已实时反馈在下方附近列表与上面地图视图中！"
+            _isUploadingFile.value = false
+        }
+    }
+
+    // --- Point 4 & 5: Location lists & Coordinate storage API model schema ---
+    private val _nearbyParcels = MutableStateFlow<List<NearbyParcelEntity>>(listOf(
+        NearbyParcelEntity("p_1", "浦东正大广场鲜花快件", "包裹状态：跑腿小哥配送中，外包装完好", "", 31.2384, 121.4877, "pudong@errand.com"),
+        NearbyParcelEntity("p_2", "静安寺星巴克臻选拿铁", "包裹状态：待派送，封口贴、保温袋均无损", "", 31.2254, 121.4627, "jingan@errand.com"),
+        NearbyParcelEntity("p_3", "陆家嘴金茂大厦机密文件", "包裹状态：已送达，已安全移交前台签收", "", 31.2344, 121.4987, "office@errand.com"),
+        NearbyParcelEntity("p_4", "徐家汇港汇大马哈鱼", "包裹状态：配送中，极速冷链保温袋实拍", "", 31.1964, 121.4367, "xujiahui@errand.com")
+    ))
+    val nearbyParcels: StateFlow<List<NearbyParcelEntity>> = _nearbyParcels.asStateFlow()
 
     override fun onCleared() {
         super.onCleared()

@@ -1,14 +1,22 @@
 package com.example.ui
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -16,6 +24,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +62,8 @@ fun MainScreen(
     val selectedTab by mainViewModel.selectedTab.collectAsState()
     val orders by mainViewModel.ordersList.collectAsState()
     val trackingOrderId by mainViewModel.trackingOrderId.collectAsState()
+    val showMapSelector by mainViewModel.showMapSelector.collectAsState()
+    val mapTargetField by mainViewModel.mapTargetField.collectAsState()
 
     // Pass email context to vm
     LaunchedEffect(userEmail) {
@@ -188,6 +199,7 @@ fun MainScreen(
                         )
                         1 -> OrdersTabScreen(mainViewModel)
                         2 -> ProfileTabScreen(
+                            mainViewModel = mainViewModel,
                             nickname = userNickname,
                             email = userEmail,
                             onLogout = onLogout
@@ -203,6 +215,42 @@ fun MainScreen(
                 mainViewModel = mainViewModel,
                 orderId = orderId,
                 onDismiss = { mainViewModel.selectTrackingOrder(null) }
+            )
+        }
+
+        // Built-In Intelligent Free Map Selector Dialog Overlay
+        if (showMapSelector) {
+            IntelligentMapSelectorDialog(
+                mainViewModel = mainViewModel,
+                targetField = mapTargetField,
+                onDismiss = { mainViewModel.closeMapSelector() }
+            )
+        }
+
+        // Real-Time Communication Interactive Overlay
+        val isChatOpen by mainViewModel.isChatOpen.collectAsState()
+        if (isChatOpen && trackingOrderId != null) {
+            OrderRiderChatOverlay(
+                mainViewModel = mainViewModel,
+                orderId = trackingOrderId!!,
+                onDismiss = { mainViewModel.closeChat() }
+            )
+        }
+
+        // Customer service contacts dialog overlay
+        val showCustomerServiceDialog by mainViewModel.showCustomerServiceDialog.collectAsState()
+        if (showCustomerServiceDialog) {
+            CustomerServiceContactDialog(
+                onDismiss = { mainViewModel.closeCustomerServiceDialog() }
+            )
+        }
+
+        // Custom Photo Album user avatar picker dialog overlay
+        val showAvatarSelector by mainViewModel.showAvatarSelector.collectAsState()
+        if (showAvatarSelector) {
+            SimulatedAlbumAvatarPickerDialog(
+                mainViewModel = mainViewModel,
+                onDismiss = { mainViewModel.closeAvatarSelector() }
             )
         }
     }
@@ -757,8 +805,13 @@ fun FillOrderScreen(
             }
         }
 
-        // Active highlighted banner
-        Card(
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+        ) {
+            // Active highlighted banner
+            Card(
             shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFFFFD100)),
             modifier = Modifier.fillMaxWidth()
@@ -816,12 +869,17 @@ fun FillOrderScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Default.Map,
-                        contentDescription = "Map Select",
-                        tint = Color(0xFF7CB342),
-                        modifier = Modifier.size(20.dp)
-                    )
+                    IconButton(
+                        onClick = { mainViewModel.openMapSelector("FROM") },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Map,
+                            contentDescription = "Map Select",
+                            tint = Color(0xFF7CB342),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
                 // Downward Arrow separator
@@ -865,12 +923,17 @@ fun FillOrderScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Default.MyLocation,
-                        contentDescription = "GPS target",
-                        tint = Color(0xFFC0A000),
-                        modifier = Modifier.size(20.dp)
-                    )
+                    IconButton(
+                        onClick = { mainViewModel.openMapSelector("TO") },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = "GPS target",
+                            tint = Color(0xFFC0A000),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1098,7 +1161,7 @@ fun FillOrderScreen(
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
+        } // End of scrollable Column
 
         // Large Bottom Buy action bar
         HorizontalDivider(color = Color(0xFFEBE6D0))
@@ -1612,26 +1675,122 @@ fun PaymentOrderScreen(
 @Composable
 fun OrdersTabScreen(mainViewModel: MainViewModel) {
     val orders by mainViewModel.ordersList.collectAsState()
+    val isRefreshing by mainViewModel.isRefreshingOrders.collectAsState()
+    val isLoadingMore by mainViewModel.isLoadingMoreOrders.collectAsState()
+
+    var dragOffset by remember { mutableStateOf(0f) }
+    val animatedOffset by animateFloatAsState(targetValue = dragOffset)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .padding(horizontal = 20.dp, vertical = 6.dp)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        if (dragOffset > 200f) {
+                            mainViewModel.refreshOrders()
+                        }
+                        dragOffset = 0f
+                    },
+                    onDragCancel = {
+                        dragOffset = 0f
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragOffset = (dragOffset + dragAmount).coerceIn(0f, 300f)
+                    }
+                )
+            }
     ) {
-        Text(
-            text = "包裹配送订单",
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Black,
-            color = Color(0xFF222222),
-            modifier = Modifier.padding(bottom = 6.dp, top = 8.dp)
-        )
-        Text(
-            text = "智能跑腿订单追踪・全天候物流管家",
-            fontSize = 11.sp,
-            color = Color(0xFF88846C),
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "包裹配送订单",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFF222222),
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                Text(
+                    text = "智能跑腿订单追踪・全天候物流管家",
+                    fontSize = 11.sp,
+                    color = Color(0xFF88846C),
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+            
+            // Quick refresh pill button
+            IconButton(
+                onClick = { mainViewModel.refreshOrders() },
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(Color(0xFFFFF7C2), CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Sync Data",
+                    tint = Color(0xFF8B7300),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // Pull Down Elastic Active Status Indicator Header
+        AnimatedVisibility(
+            visible = dragOffset > 30f || isRefreshing,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(((animatedOffset / 3.5f).coerceIn(40f, 80f)).dp)
+                    .background(Color(0xFFFFFAED), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFFFFF0B3), RoundedCornerShape(12.dp))
+                    .padding(8.dp)
+                    .padding(bottom = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = Color(0xFFFF9100),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "正在同步云端 cdb 数据库状态...",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF827717)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.ArrowDownward,
+                            contentDescription = "Pull",
+                            tint = Color(0xFFFFB300),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (dragOffset > 180f) "极速松开，立即触发刷新" else "继续下拉：拉伸刷新订单状态",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF5D4037)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         if (orders.isEmpty()) {
             Column(
@@ -1655,7 +1814,7 @@ fun OrdersTabScreen(mainViewModel: MainViewModel) {
                     color = Color(0xFF888888)
                 )
                 Text(
-                    text = "返回首页即可随时发起跑腿或代购任务哦！",
+                    text = "下拉此区域或返回首页发起代购任务即可跟踪！",
                     fontSize = 11.sp,
                     color = Color(0xFFB0AA8C),
                     textAlign = TextAlign.Center,
@@ -1674,6 +1833,55 @@ fun OrdersTabScreen(mainViewModel: MainViewModel) {
                         order = order,
                         onClick = { mainViewModel.selectTrackingOrder(order.id) }
                     )
+                }
+
+                // Footprint pull-up-to-load visual card
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (isLoadingMore) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = Color(0xFFFFD100),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "配货员正在努力连接数据库...",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF888888)
+                                )
+                            }
+                        } else {
+                            Button(
+                                onClick = { mainViewModel.loadMoreOrders() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color(0xFF555555)
+                                ),
+                                border = BorderStroke(1.dp, Color(0xFFECE7D0)),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowUpward,
+                                    contentDescription = "Load",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = Color(0xFF777777)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "拖动或点击加载历史备份记录",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1799,10 +2007,13 @@ fun OrderHistoryListItem(order: OrderEntity, onClick: () -> Unit) {
 
 @Composable
 fun ProfileTabScreen(
+    mainViewModel: MainViewModel,
     nickname: String,
     email: String,
     onLogout: () -> Unit
 ) {
+    val avatarIndex by mainViewModel.userAvatarIndex.collectAsState()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1826,19 +2037,33 @@ fun ProfileTabScreen(
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Clickable Avatar with edit badge
                     Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .background(Color(0xFFFFD100), CircleShape),
-                        contentAlignment = Alignment.Center
+                        modifier = Modifier.size(62.dp),
+                        contentAlignment = Alignment.BottomEnd
                     ) {
-                        Text(
-                            text = nickname.take(1).uppercase(),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF222222)
+                        UserAvatarView(
+                            avatarIndex = avatarIndex,
+                            size = 58.dp,
+                            onClick = { mainViewModel.openAvatarSelector() }
                         )
+                        // Floating 📷 Edit Symbol Overlay
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .background(Color(0xFF222222), CircleShape)
+                                .border(1.dp, Color.White, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CameraAlt,
+                                contentDescription = "Edit Avatar",
+                                tint = Color(0xFFFFD100),
+                                modifier = Modifier.size(10.dp)
+                            )
+                        }
                     }
+
                     Spacer(modifier = Modifier.width(14.dp))
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1867,6 +2092,13 @@ fun ProfileTabScreen(
                             fontSize = 11.sp,
                             color = Color(0xFF888888),
                             modifier = Modifier.padding(top = 2.dp)
+                        )
+                        Text(
+                            text = "点击头像可从相册更换新图片",
+                            fontSize = 9.sp,
+                            color = Color(0xFFFFA000),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 3.dp)
                         )
                     }
                 }
@@ -1907,9 +2139,19 @@ fun ProfileTabScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(8.dp)) {
-                ProfileOptionRow(icon = Icons.Default.Shield, label = "用户安全等级与隐私条款")
-                ProfileOptionRow(icon = Icons.Default.Chat, label = "全天候在线客服中心")
-                ProfileOptionRow(icon = Icons.Default.AccountBalanceWallet, label = "我的代金券与历史发票")
+                ProfileOptionRow(
+                    icon = Icons.Default.Shield, 
+                    label = "用户安全等级与隐私条款"
+                )
+                ProfileOptionRow(
+                    icon = Icons.Default.Chat, 
+                    label = "全天候在线客服中心",
+                    onClick = { mainViewModel.openCustomerServiceDialog() }
+                )
+                ProfileOptionRow(
+                    icon = Icons.Default.AccountBalanceWallet, 
+                    label = "我的代金券与历史发票"
+                )
             }
         }
 
@@ -1934,11 +2176,11 @@ fun ProfileTabScreen(
 }
 
 @Composable
-fun ProfileOptionRow(icon: ImageVector, label: String) {
+fun ProfileOptionRow(icon: ImageVector, label: String, onClick: () -> Unit = {}) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable {}
+            .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2021,7 +2263,82 @@ fun OrderTrackingDetailSheet(
                     Text(text = "配送物品：${order.itemName}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                // Exclusive Rider Profile & Online Action Row
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                        .testTag("chat_rider_profile_card"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF5)), // matches theme
+                    border = BorderStroke(1.dp, Color(0xFFFFEB9C))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(Color(0xFFFFD100), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DirectionsBike,
+                                    contentDescription = "Rider Logo",
+                                    tint = Color(0xFF222222),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "专属骑手：王伟",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF222222)
+                                )
+                                Text(
+                                    text = "星级配送员 ★ 4.9 (同城极速直派)",
+                                    fontSize = 10.sp,
+                                    color = Color(0xFF777777)
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                mainViewModel.openChat()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF222222),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(30.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            modifier = Modifier.height(32.dp).testTag("dialog_contact_rider_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Forum,
+                                contentDescription = "Chat Logo",
+                                modifier = Modifier.size(12.dp),
+                                tint = Color(0xFFFFD100)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "在线沟通",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Vertical timeline representing node dispatch steps
                 Column(
@@ -2148,3 +2465,1587 @@ fun SearchTextFieldDefaults() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = Color(0xFF222222),
     unfocusedTextColor = Color(0xFF222222)
 )
+
+// ==================== DESIGNER INTEGRATED FREE MAP COMPONENT ====================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IntelligentMapSelectorDialog(
+    mainViewModel: MainViewModel,
+    targetField: String,
+    onDismiss: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedPointName by remember { mutableStateOf("") }
+    
+    // Map view parameters for interactive pan/offset simulation
+    var mapScrollX by remember { mutableStateOf(0f) }
+    var mapScrollY by remember { mutableStateOf(0f) }
+    
+    // GPS targeting pulse animation
+    val infiniteTransition = rememberInfiniteTransition(label = "gpsPulse")
+    val pulseRadius by infiniteTransition.animateFloat(
+        initialValue = 10f,
+        targetValue = 60f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "radius"
+    )
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.8f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "alpha"
+    )
+
+    // Pre-pinned hotspots in Shanghai
+    val allHotspots = listOf(
+        "上海浦东张江高科技园 A区 5号楼",
+        "静安里·静安嘉里中心二期写字楼",
+        "徐家汇美罗城百脑汇商业广场 B1层",
+        "上海虹桥枢纽港出发航站厅一等座通道",
+        "徐汇滨江龙腾大道滨水艺术营地",
+        "曹家渡老街弄堂本帮精品配售大厅",
+        "同济大学杨浦校区正校门北侧 102室",
+        "浦东陆家嘴环路环球金融商厦 R栋"
+    )
+
+    val filteredHotspots = if (searchQuery.isBlank()) {
+        allHotspots
+    } else {
+        allHotspots.filter { it.contains(searchQuery) }
+    }
+
+    // Default immediate selection
+    LaunchedEffect(Unit) {
+        selectedPointName = if (targetField == "FROM") "上海浦东张江高科技园 A区 5号楼" else "静安里·静安嘉里中心二期写字楼"
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF5)), // Matching warm cream palette
+            border = BorderStroke(1.5.dp, Color(0xFFFFD100)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f)
+                .testTag("dynamic_map_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp)
+            ) {
+                // Header with target field description
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    if (targetField == "FROM") Color(0xFF2E7D32) else Color(0xFFD32F2F),
+                                    CircleShape
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "内置免费智能地图已配置 - 选择" + (if (targetField == "FROM") "【取货/购买】" else "【收货/送达】") + "位点",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF222222)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Map",
+                            tint = Color(0xFF888888),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Elegant Search/Filter textfield
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White)
+                        .border(1.dp, Color(0xFFEBE5C8), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search POI",
+                        tint = Color(0xFF999999),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val searchColors = SearchTextFieldDefaults()
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("搜索附近地标、写字楼、商圈...", color = Color(0xFFB0AA90), fontSize = 12.sp) },
+                        colors = searchColors,
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp, color = Color(0xFF222222))
+                    )
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Clear",
+                                tint = Color(0xFF888888),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // ==================== THE VECTOR VECTOR MAP CANVAS ====================
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1.1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, Color(0xFFE2DCB8), RoundedCornerShape(16.dp))
+                        .background(Color(0xFFE8F5E9)) // Ambient soft green-cream terrain bg
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    mapScrollY += dragAmount
+                                }
+                            )
+                        }
+                ) {
+                    // Let's paint beautiful vectorized city elements
+                    Canvas(
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        val width = size.width
+                        val height = size.height
+                        
+                        // Centering offsets
+                        val centerX = width / 2f + mapScrollX
+                        val centerY = height / 2f + mapScrollY
+
+                        // 1. Draw river (Huangpu River styling)
+                        val riverPath = Path().apply {
+                            moveTo(0f, height * 0.75f + mapScrollY)
+                            cubicTo(
+                                width * 0.35f, height * 0.68f + mapScrollY,
+                                width * 0.65f, height * 0.42f + mapScrollY,
+                                width, height * 0.3f + mapScrollY
+                            )
+                        }
+                        drawPath(
+                            path = riverPath,
+                            color = Color(0xFFB3E5FC),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 44f, cap = StrokeCap.Round)
+                        )
+
+                        // 2. Draw Green Parks (Pudong Century Park style)
+                        drawCircle(
+                            color = Color(0xFFA5D6A7),
+                            radius = 120f,
+                            center = androidx.compose.ui.geometry.Offset(width * 0.22f + mapScrollX, height * 0.25f + mapScrollY)
+                        )
+                        drawRoundRect(
+                            color = Color(0xFFC8E6C9),
+                            topLeft = androidx.compose.ui.geometry.Offset(width * 0.7f + mapScrollX, height * 0.65f + mapScrollY),
+                            size = androidx.compose.ui.geometry.Size(180f, 100f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(16f, 16f)
+                        )
+
+                        // 3. Gray Residential Grid Blocks
+                        val gridPaintColor = Color(0xFFF1EDE4)
+                        for (i in 0..4) {
+                            for (j in 0..4) {
+                                if (i != 2 && j != 2) {
+                                    drawRoundRect(
+                                        color = gridPaintColor,
+                                        topLeft = androidx.compose.ui.geometry.Offset(i * 180f - 100f + mapScrollX * 0.4f, j * 180f - 120f + mapScrollY * 0.4f),
+                                        size = androidx.compose.ui.geometry.Size(120f, 95f),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f, 8f)
+                                    )
+                                }
+                            }
+                        }
+
+                        // 4. City highways/roads lines
+                        // Main avenue y-cross
+                        drawLine(
+                            color = Color(0xFFFFF9C4),
+                            start = androidx.compose.ui.geometry.Offset(0f, height / 2f + mapScrollY),
+                            end = androidx.compose.ui.geometry.Offset(width, height / 2f + mapScrollY),
+                            strokeWidth = 24f
+                        )
+                        drawLine(
+                            color = Color(0xFFFFF9C4),
+                            start = androidx.compose.ui.geometry.Offset(width / 2f + mapScrollX, 0f),
+                            end = androidx.compose.ui.geometry.Offset(width / 2f + mapScrollX, height),
+                            strokeWidth = 24f
+                        )
+                        
+                        // Dashed road lines divider markings
+                        drawLine(
+                            color = Color(0xFFFFA000),
+                            start = androidx.compose.ui.geometry.Offset(0f, height / 2f + mapScrollY),
+                            end = androidx.compose.ui.geometry.Offset(width, height / 2f + mapScrollY),
+                            strokeWidth = 2f
+                        )
+
+                        // 5. User's current location radar pulse dot (GPS anchor)
+                        val pulseAnchorX = width * 0.5f + mapScrollX
+                        val pulseAnchorY = height * 0.42f + mapScrollY
+                        
+                        drawCircle(
+                            color = Color(0xFF3F51B5).copy(alpha = pulseAlpha),
+                            radius = pulseRadius,
+                            center = androidx.compose.ui.geometry.Offset(pulseAnchorX, pulseAnchorY)
+                        )
+                        
+                        drawCircle(
+                            color = Color(0xFF2196F3),
+                            radius = 12f,
+                            center = androidx.compose.ui.geometry.Offset(pulseAnchorX, pulseAnchorY)
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = 6f,
+                            center = androidx.compose.ui.geometry.Offset(pulseAnchorX, pulseAnchorY)
+                        )
+                    }
+
+                    // Floating GPS Snapper button
+                    IconButton(
+                        onClick = {
+                            // Target GPS reset, centering coordinates automatically and triggering location select!
+                            mapScrollX = 0f
+                            mapScrollY = 0f
+                            selectedPointName = if (targetField == "FROM") "上海市徐家汇漕溪北路88号" else "上海市浦东新区张江高科大厦"
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp)
+                            .size(40.dp)
+                            .shadow(3.dp, CircleShape)
+                            .background(Color.White, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = "GPS Target Button",
+                            tint = Color(0xFFFFA000),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    // Centred hovering map pointer icon
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .offset(y = (-14).dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.Place,
+                                contentDescription = "Map Center Pointer",
+                                tint = if (targetField == "FROM") Color(0xFF2E7D32) else Color(0xFFD32F2F),
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .shadow(2.dp, CircleShape)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp, 3.dp)
+                                    .background(Color.Black.copy(alpha = 0.3f), CircleShape)
+                            )
+                        }
+                    }
+
+                    // Display the dynamic selected address snippet floating at the top center of the map
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.75f),
+                        shape = RoundedCornerShape(30.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Explore,
+                                contentDescription = "Active Pointer",
+                                tint = Color(0xFFFFD100),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "拖拽地图以精确定位高德中心点",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // POI hotspots listing
+                Text(
+                    text = "附近搜索到的实景推荐点 (推荐免费选择)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF555555),
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.9f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filteredHotspots) { option ->
+                        val isSel = option == selectedPointName
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedPointName = option },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isSel) Color(0xFFFFFBE6) else Color.White
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSel) Color(0xFFFFD100) else Color(0xFFFAF7DE)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (isSel) Icons.Default.CheckCircle else Icons.Default.LocationOn,
+                                    contentDescription = "POI Item",
+                                    tint = if (isSel) Color(0xFFFFA000) else Color(0xFF7CB342),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = option,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                    color = Color(0xFF333333),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Confirm Action Button
+                Button(
+                    onClick = {
+                        mainViewModel.selectMapAddress(selectedPointName)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFFFD100),
+                        contentColor = Color(0xFF222222)
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("map_confirm_selection_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Done,
+                        contentDescription = "Done Icon",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "确定选择并填入：" + selectedPointName.take(15) + "...",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ==================== REAL-TIME RIDER COMMUNICATION OVERLAY ====================
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OrderRiderChatOverlay(
+    mainViewModel: MainViewModel,
+    orderId: String,
+    onDismiss: () -> Unit
+) {
+    val messagesMap by mainViewModel.chatMessagesMap.collectAsState()
+    val messages = mainViewModel.getChatMessagesForOrder(orderId)
+    
+    var inputText by remember { mutableStateOf("") }
+    var isRecordingSimActive by remember { mutableStateOf(false) }
+    var simulatedRecordSeconds by remember { mutableStateOf(0) }
+    var showCameraSimPanel by remember { mutableStateOf(false) }
+    
+    // Auto-scroll when messages update
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
+        }
+    }
+
+    // Voice record timer simulation
+    LaunchedEffect(isRecordingSimActive) {
+        if (isRecordingSimActive) {
+            simulatedRecordSeconds = 1
+            while (isRecordingSimActive && simulatedRecordSeconds < 10) {
+                delay(1000)
+                simulatedRecordSeconds++
+            }
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFDF6F)), // matching warm yellow frame base
+            border = BorderStroke(1.5.dp, Color(0xFF222222)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.85f)
+                .testTag("rider_chat_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFFFDF9)) // Very clean off-white internal canvas
+            ) {
+                // Thread Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFFFD100))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .background(Color.White, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DirectionsBike,
+                                contentDescription = "Active Rider",
+                                tint = Color(0xFF222222),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "骑手：王伟",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color(0xFF222222)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xFF4CAF50))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                ) {
+                                    Text("在线沟通", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Text(
+                                text = "配送单号: ${orderId.take(12)}...",
+                                fontSize = 10.sp,
+                                color = Color(0xFF555555)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Chat",
+                            tint = Color(0xFF222222),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Chat Messages Scroll Frame
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(messages) { msg ->
+                        ChatBubbleRow(msg = msg, onPlayVoice = {
+                            mainViewModel.toggleVoicePlay(orderId, msg.id)
+                        })
+                    }
+                }
+
+                // Shortcut tags
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFF7F5EA))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val shortcuts = listOf("麻烦放门口", "到了电话联系", "路上注意安全！")
+                    shortcuts.forEach { phrase ->
+                        Box(
+                            modifier = Modifier
+                                .background(Color.White, RoundedCornerShape(12.dp))
+                                .border(1.dp, Color(0xFFECE7D0), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    mainViewModel.sendTextMessage(orderId, phrase)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(text = phrase, fontSize = 10.sp, color = Color(0xFF333333), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Voice Recording Subpanel
+                if (isRecordingSimActive) {
+                    RecordingSimOverlayPanel(
+                        seconds = simulatedRecordSeconds,
+                        onCancel = { isRecordingSimActive = false },
+                        onSend = {
+                            isRecordingSimActive = false
+                            mainViewModel.sendVoiceMessage(orderId, simulatedRecordSeconds)
+                        }
+                    )
+                }
+
+                // Camera Upload Subpanel
+                if (showCameraSimPanel) {
+                    CameraSimOverlayPanel(
+                        onDismiss = { showCameraSimPanel = false },
+                        onPhotoSelected = { urlLabel ->
+                            showCameraSimPanel = false
+                            mainViewModel.sendImageMessage(orderId, urlLabel)
+                        }
+                    )
+                }
+
+                // Controls Input Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White)
+                        .border(BorderStroke(0.5.dp, Color(0xFFECE7D0)))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            isRecordingSimActive = true
+                        },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("voice_trigger_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "Voice Input",
+                            tint = Color(0xFFFF9800),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            showCameraSimPanel = true
+                        },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("photo_trigger_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PhotoCamera,
+                            contentDescription = "Photo Camera",
+                            tint = Color(0xFF2196F3),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        placeholder = { Text("输入和配送员交谈内容...", color = Color.Gray, fontSize = 11.sp) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color(0xFF222222),
+                            unfocusedTextColor = Color(0xFF222222),
+                            focusedBorderColor = Color(0xFFFFD100),
+                            unfocusedBorderColor = Color(0xFFEBE5C8),
+                            focusedContainerColor = Color(0xFFFAF9F2),
+                            unfocusedContainerColor = Color(0xFFFAF9F2)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .testTag("chat_message_input_field"),
+                        shape = RoundedCornerShape(20.dp),
+                        singleLine = true,
+                        textStyle = LocalTextStyle.current.copy(fontSize = 12.sp)
+                    )
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Button(
+                        onClick = {
+                            if (inputText.isNotBlank()) {
+                                mainViewModel.sendTextMessage(orderId, inputText)
+                                inputText = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFFFD100),
+                            contentColor = Color(0xFF222222)
+                        ),
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("chat_send_button_cta")
+                    ) {
+                        Text("发送", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ChatBubbleRow(
+    msg: ChatMessage,
+    onPlayVoice: () -> Unit
+) {
+    val isUser = msg.sender == "USER"
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    ) {
+        Column(
+            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+            modifier = Modifier.fillMaxWidth(0.85f)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (isUser) "我" else "骑手王伟",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF999999)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = msg.timestamp,
+                    fontSize = 9.sp,
+                    color = Color(0xFFBBBBBB)
+                )
+            }
+            
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Card(
+                shape = RoundedCornerShape(
+                    topStart = if (isUser) 14.dp else 2.dp,
+                    topEnd = if (isUser) 2.dp else 14.dp,
+                    bottomStart = 14.dp,
+                    bottomEnd = 14.dp
+                ),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isUser) Color(0xFFFFFBE0) else Color(0xFFF1F1F1)
+                ),
+                border = BorderStroke(0.5.dp, if (isUser) Color(0xFFFFE082) else Color(0xFFE0E0E0))
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    when (msg.type) {
+                        "TEXT" -> {
+                            Text(
+                                text = msg.content,
+                                fontSize = 12.sp,
+                                color = Color(0xFF222222)
+                            )
+                        }
+                        "VOICE" -> {
+                            Row(
+                                modifier = Modifier
+                                    .clickable { onPlayVoice() }
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (msg.isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    contentDescription = "Play voice",
+                                    tint = Color(0xFFFFA000),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val barCount = 4
+                                    for (i in 0 until barCount) {
+                                        val barHeight = if (msg.isPlaying) {
+                                            val t = rememberInfiniteTransition(label = "audioBar")
+                                            val h by t.animateFloat(
+                                                initialValue = 4f,
+                                                targetValue = 16f,
+                                                animationSpec = infiniteRepeatable(
+                                                    animation = tween(300 + i * 100, easing = LinearEasing),
+                                                    repeatMode = RepeatMode.Reverse
+                                                ), label = "h"
+                                            )
+                                            h.dp
+                                        } else {
+                                            (6 + i * 3).dp
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(2.dp, barHeight)
+                                                .background(Color(0xFFFFA000), RoundedCornerShape(1.dp))
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "${msg.voiceDurationSec ?: 3}\"",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF666666)
+                                )
+                            }
+                        }
+                        "IMAGE" -> {
+                            Column(
+                                modifier = Modifier
+                                    .width(140.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFE1F5FE))
+                                    .border(1.dp, Color(0xFFB3E5FC), RoundedCornerShape(8.dp))
+                                    .padding(8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .background(Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CameraAlt,
+                                        contentDescription = "Simulated uploading",
+                                        tint = Color(0xFF0288D1),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = msg.mediaUrl ?: "照片核验中",
+                                    fontSize = 9.sp,
+                                    color = Color(0xFF01579B),
+                                    fontWeight = FontWeight.Black,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "包裹验证图与发票凭证",
+                                    fontSize = 7.sp,
+                                    color = Color(0xFF0288D1),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RecordingSimOverlayPanel(
+    seconds: Int,
+    onCancel: () -> Unit,
+    onSend: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(10.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0)),
+        border = BorderStroke(1.dp, Color(0xFFFFB74D)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val infiniteTransition = rememberInfiniteTransition(label = "pulseBullet")
+                val scale by infiniteTransition.animateFloat(
+                    initialValue = 0.5f,
+                    targetValue = 1.0f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(800),
+                        repeatMode = RepeatMode.Reverse
+                    ), label = "scale"
+                )
+                Box(
+                    modifier = Modifier
+                        .size((12 * scale).dp)
+                        .scale(scale)
+                        .background(Color.Red, CircleShape)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "正在录制语音补充... 0:0$seconds",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFE65100)
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Button(
+                    onClick = onCancel,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF9E9E9E)),
+                    border = BorderStroke(1.dp, Color(0xFFE0E0E0)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text("取消", fontSize = 10.sp)
+                }
+                Button(
+                    onClick = onSend,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFFE65100)),
+                    border = BorderStroke(1.dp, Color(0xFFF57C00)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text("发送语音 (${seconds}秒)", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CameraSimOverlayPanel(
+    onDismiss: () -> Unit,
+    onPhotoSelected: (String) -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(10.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFE1F5FE)),
+        border = BorderStroke(1.dp, Color(0xFF90CAF9)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "模拟相机与本相册图库上传",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF0D47A1)
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(20.dp)) {
+                    Icon(imageVector = Icons.Default.Close, contentDescription = "Close Camera Selector", tint = Color.Gray, modifier = Modifier.size(14.dp))
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "点击从下列3个实景验证样照中选择1个发送：",
+                fontSize = 10.sp,
+                color = Color(0xFF1565C0),
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val samples = listOf(
+                    "包裹封口.jpg" to "验证袋贴密封条",
+                    "代购发票.png" to "垫付买货电脑小票",
+                    "门前架子.jpg" to "放指定置物架"
+                )
+                samples.forEach { (title, desc) ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(Color.White, RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0xFFBBDEFB), RoundedCornerShape(8.dp))
+                            .clickable { onPhotoSelected(title) }
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(imageVector = Icons.Default.CameraAlt, contentDescription = "Sample Vector", tint = Color(0xFF1976D2), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(text = title, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0D47A1))
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(text = desc, fontSize = 7.sp, color = Color.Gray, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== USER PROFILE: DYNAMIC CHOSEN AVATAR PAINTER ====================
+
+@Composable
+fun UserAvatarView(
+    avatarIndex: Int,
+    size: androidx.compose.ui.unit.Dp,
+    onClick: (() -> Unit)? = null
+) {
+    val modifier = Modifier
+        .size(size)
+        .clip(CircleShape)
+        .let { if (onClick != null) it.clickable { onClick() } else it }
+
+    Box(
+        modifier = modifier.background(
+            when (avatarIndex) {
+                1 -> Color(0xFFFFECEB) // Warm sun morning red
+                2 -> Color(0xFFFFF0F5) // Fluffy pink pet
+                3 -> Color(0xFFFFF3E0) // Warm sunset orange
+                4 -> Color(0xFFF3E5F5) // Soft purple dream
+                5 -> Color(0xFFEFEBE9) // Styled woody clay
+                6 -> Color(0xFFE0F7FA) // Neon cyberspace cyan
+                else -> Color(0xFFFFD100) // Default premium star gold
+            },
+            CircleShape
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        when (avatarIndex) {
+            1 -> {
+                Icon(
+                    imageVector = Icons.Default.WbSunny,
+                    contentDescription = "午后阳光",
+                    tint = Color(0xFFFF9800),
+                    modifier = Modifier.size((size.value * 0.55).dp)
+                )
+            }
+            2 -> {
+                Icon(
+                    imageVector = Icons.Default.Pets,
+                    contentDescription = "元气猫咪",
+                    tint = Color(0xFFEC407A),
+                    modifier = Modifier.size((size.value * 0.52).dp)
+                )
+            }
+            3 -> {
+                Icon(
+                    imageVector = Icons.Default.Terrain,
+                    contentDescription = "落日余晖",
+                    tint = Color(0xFFF57C00),
+                    modifier = Modifier.size((size.value * 0.55).dp)
+                )
+            }
+            4 -> {
+                Icon(
+                    imageVector = Icons.Default.SentimentSatisfiedAlt,
+                    contentDescription = "卡通过山车",
+                    tint = Color(0xFFab47bc),
+                    modifier = Modifier.size((size.value * 0.58).dp)
+                )
+            }
+            5 -> {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = "萌趣柴犬",
+                    tint = Color(0xFF8d6e63),
+                    modifier = Modifier.size((size.value * 0.5).dp)
+                )
+            }
+            6 -> {
+                Icon(
+                    imageVector = Icons.Default.Bolt,
+                    contentDescription = "赛博霓虹",
+                    tint = Color(0xFF26c6da),
+                    modifier = Modifier.size((size.value * 0.6).dp)
+                )
+            }
+            else -> {
+                Text(
+                    text = "S",
+                    fontSize = (size.value * 0.42).sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF222222)
+                )
+            }
+        }
+    }
+}
+
+// ==================== SIMULATED PHOTO GALLERY / ALBUM AVATAR PICKER ====================
+
+@Composable
+fun SimulatedAlbumAvatarPickerDialog(
+    mainViewModel: MainViewModel,
+    onDismiss: () -> Unit
+) {
+    var activeAlbumTab by remember { mutableStateOf("相机胶卷") }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = BorderStroke(1.5.dp, Color(0xFF222222)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .testTag("album_avatar_picker_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                // Header with photo gallery metadata
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.PhotoLibrary,
+                            contentDescription = "Gallery",
+                            tint = Color(0xFFFFA000),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "选择相册更换头像",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF222222)
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = Color.Gray,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Gallery directory category tabs
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val tabs = listOf("相机胶卷", "微信保存", "云端同步")
+                    tabs.forEach { tab ->
+                        val isSelected = activeAlbumTab == tab
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) Color(0xFFFFD100) else Color(0xFFF5F4EC))
+                                .clickable { activeAlbumTab = tab }
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tab,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Normal,
+                                color = if (isSelected) Color(0xFF222222) else Color(0xFF666666)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                if (activeAlbumTab == "相机胶卷") {
+                    Text(
+                        text = "本相册（DCIM/Camera）共识别到 6 张高清人脸/写意图，点击即可确认使用：",
+                        fontSize = 10.sp,
+                        color = Color(0xFF888888),
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+
+                    // Photo Grid entries
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val rowItems = listOf(
+                            listOf(
+                                Triple(1, "午后阳光.jpg", "拍自 2026/05/18"),
+                                Triple(2, "元气猫咪.png", "截图 2026/05/20")
+                            ),
+                            listOf(
+                                Triple(3, "落日余晖.jpg", "相册 2026/04/12"),
+                                Triple(4, "卡通过山车.jpg", "动漫插画 昨天")
+                            ),
+                            listOf(
+                                Triple(5, "萌趣柴犬.png", "相册 2026/02/10"),
+                                Triple(6, "赛博霓虹.jpg", "酷炫特效 刚刚")
+                            )
+                        )
+
+                        rowItems.forEach { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                row.forEach { (index, title, dateStr) ->
+                                    Card(
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF5)),
+                                        border = BorderStroke(1.dp, Color(0xFFEBE5C8)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                mainViewModel.selectAvatarIndex(index)
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            UserAvatarView(avatarIndex = index, size = 36.dp)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column {
+                                                Text(
+                                                    text = title,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF222222),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = dateStr,
+                                                    fontSize = 8.sp,
+                                                    color = Color.Gray
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Empty or virtual other tabs
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudQueue,
+                            contentDescription = "Empty Folder",
+                            tint = Color.LightGray,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "该相册暂未放入人像图片",
+                            fontSize = 11.sp,
+                            color = Color.Gray
+                        )
+                        Text(
+                            text = "请前往「相机胶卷」或重新拍摄再上传",
+                            fontSize = 9.sp,
+                            color = Color.LightGray,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Bottom actions
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFF5F4EC),
+                            contentColor = Color(0xFF666666)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("取 消", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    Button(
+                        onClick = {
+                            // Restore defaults
+                            mainViewModel.selectAvatarIndex(0)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFFFD100),
+                            contentColor = Color(0xFF222222)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("恢复默认头像", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== CUSTOMER SERVICE EXCLUSIVE POPUP DIALOG ====================
+
+@Composable
+fun CustomerServiceContactDialog(
+    onDismiss: () -> Unit
+) {
+    var copyNoticeText by remember { mutableStateOf<String?>(null) }
+
+    // Clear alert text after a while
+    LaunchedEffect(copyNoticeText) {
+        if (copyNoticeText != null) {
+            delay(2000)
+            copyNoticeText = null
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = BorderStroke(1.5.dp, Color(0xFF222222)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .testTag("customer_service_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+            ) {
+                // Header Panel
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .background(Color(0xFFFFF6D0), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SupportAgent,
+                                contentDescription = "Agent icon",
+                                tint = Color(0xFF8B8015),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "尊享在线客服中心",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF222222)
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = Color.Gray,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Text(
+                    text = "系统在运行、结算、退抱过程中遇到任何申诉或疑难问题，都可以通过以下两种通道与我们取得即时联系：",
+                    fontSize = 11.sp,
+                    color = Color(0xFF555555),
+                    lineHeight = 16.sp
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Channel 1: QQ Number Contact
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF7F9FC)),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(Color(0xFFE1F5FE), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Chat,
+                                    contentDescription = "QQ icon",
+                                    tint = Color(0xFF0288D1),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "通道一：QQ官方客服",
+                                    fontSize = 11.sp,
+                                    color = Color.Gray
+                                )
+                                Text(
+                                    text = "278159132",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF0288D1)
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                copyNoticeText = "QQ客服 278159132 已虚拟复制到剪贴板！"
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF0288D1),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text("点击复制", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Channel 2: WeChat Number Contact
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF6FBF7)),
+                    border = BorderStroke(1.dp, Color(0xFFE7F3EC))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(Color(0xFFE8F5E9), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContactSupport,
+                                    contentDescription = "WeChat icon",
+                                    tint = Color(0xFF4CAF50),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "通道二：微信官方客服",
+                                    fontSize = 11.sp,
+                                    color = Color.Gray
+                                )
+                                Text(
+                                    text = "qq278159132",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF388E3C)
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                copyNoticeText = "微信客服 qq278159132 已虚拟复制到剪贴板！"
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF4CAF50),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text("点击复制", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Temporary Copy success bubble notice anim
+                AnimatedVisibility(
+                    visible = copyNoticeText != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                            .background(Color(0xFFFFFAEB), RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0xFFFFEB9C), RoundedCornerShape(8.dp))
+                            .padding(10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = copyNoticeText ?: "",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFE65100),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // small notice details: “添加联系管理员解决”
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "添加联系管理员解决",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF333333)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "（添加时请备注您的注册账户邮箱以获得快速核实）",
+                        fontSize = 9.sp,
+                        color = Color.Gray,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF222222),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Text("确 认 并 关 闭", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}

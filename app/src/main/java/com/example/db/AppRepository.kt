@@ -123,9 +123,28 @@ class AppRepository(
                 tip = tip,
                 distance = distance
             )
-            api.createErrandOrder(req)
+            val res = api.createErrandOrder(req)
+            if (res.success && res.data != null) {
+                appDao.insertOrder(res.data)
+            }
+            res
         } catch (e: Exception) {
             ApiResponse(code = 9999, success = false, message = "下单网络失败: ${e.localizedMessage}")
+        }
+    }
+
+    /**
+     * Pulls active order status list from remote server API and caches in Local database
+     */
+    suspend fun refreshOrders(userEmail: String): ApiResponse<List<OrderEntity>> {
+        return try {
+            val response = api.getOrders(userEmail)
+            if (response.success && response.data != null) {
+                appDao.insertOrders(response.data)
+            }
+            response
+        } catch (e: Exception) {
+            ApiResponse(code = 9999, success = false, message = "同步服务器订单失败: ${e.localizedMessage}")
         }
     }
 }

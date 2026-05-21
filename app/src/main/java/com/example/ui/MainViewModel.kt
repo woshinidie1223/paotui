@@ -16,12 +16,59 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+data class ChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val sender: String, // "USER" or "RIDER"
+    val content: String,
+    val type: String = "TEXT", // "TEXT", "IMAGE", "VOICE"
+    val timestamp: String,
+    val mediaUrl: String? = null,
+    val voiceDurationSec: Int? = null,
+    val isPlaying: Boolean = false
+)
 
 class MainViewModel(private val repository: AppRepository) : ViewModel() {
 
     // --- Tab Selection State (0: 秒杀, 1: 跑腿, 2: 我的订单) ---
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
+
+    // --- User profile customization & Avatar state ---
+    private val _userAvatarIndex = MutableStateFlow(0)
+    val userAvatarIndex: StateFlow<Int> = _userAvatarIndex.asStateFlow()
+
+    private val _showAvatarSelector = MutableStateFlow(false)
+    val showAvatarSelector: StateFlow<Boolean> = _showAvatarSelector.asStateFlow()
+
+    fun openAvatarSelector() {
+        _showAvatarSelector.value = true
+    }
+
+    fun closeAvatarSelector() {
+        _showAvatarSelector.value = false
+    }
+
+    fun selectAvatarIndex(index: Int) {
+        _userAvatarIndex.value = index
+        _showAvatarSelector.value = false
+    }
+
+    // --- Customer service contact overlay state ---
+    private val _showCustomerServiceDialog = MutableStateFlow(false)
+    val showCustomerServiceDialog: StateFlow<Boolean> = _showCustomerServiceDialog.asStateFlow()
+
+    fun openCustomerServiceDialog() {
+        _showCustomerServiceDialog.value = true
+    }
+
+    fun closeCustomerServiceDialog() {
+        _showCustomerServiceDialog.value = false
+    }
 
     // --- Product level requests & active list ---
     val productsList: StateFlow<List<ProductEntity>> = repository.getProductsFlow()
@@ -99,6 +146,81 @@ class MainViewModel(private val repository: AppRepository) : ViewModel() {
 
     private val _seckillResultMessage = MutableStateFlow<String?>(null)
     val seckillResultMessage: StateFlow<String?> = _seckillResultMessage.asStateFlow()
+
+    // --- Interactive Pull-to-refresh & Pull-up-to-load States ---
+    private val _isRefreshingOrders = MutableStateFlow(false)
+    val isRefreshingOrders: StateFlow<Boolean> = _isRefreshingOrders.asStateFlow()
+
+    private val _isLoadingMoreOrders = MutableStateFlow(false)
+    val isLoadingMoreOrders: StateFlow<Boolean> = _isLoadingMoreOrders.asStateFlow()
+
+    // --- Built-in Dynamic Simulated Map States ---
+    private val _showMapSelector = MutableStateFlow(false)
+    val showMapSelector: StateFlow<Boolean> = _showMapSelector.asStateFlow()
+
+    private val _mapTargetField = MutableStateFlow("FROM") // "FROM" or "TO"
+    val mapTargetField: StateFlow<String> = _mapTargetField.asStateFlow()
+
+    fun openMapSelector(target: String) {
+        _mapTargetField.value = target
+        _showMapSelector.value = true
+    }
+
+    fun closeMapSelector() {
+        _showMapSelector.value = false
+    }
+
+    fun selectMapAddress(address: String) {
+        if (_mapTargetField.value == "FROM") {
+            _fromAddress.value = address
+        } else {
+            _toAddress.value = address
+        }
+        _showMapSelector.value = false
+    }
+
+    fun refreshOrders() {
+        val email = _userEmail.value
+        if (email.isBlank()) return
+        viewModelScope.launch {
+            _isRefreshingOrders.value = true
+            repository.refreshOrders(email)
+            repository.refreshProducts(RequestLevel.STANDARD)
+            delay(1000)
+            _isRefreshingOrders.value = false
+        }
+    }
+
+    fun loadMoreOrders() {
+        val email = _userEmail.value
+        if (email.isBlank()) return
+        viewModelScope.launch {
+            if (_isLoadingMoreOrders.value) return@launch
+            _isLoadingMoreOrders.value = true
+            delay(1500)
+            
+            // Generate a custom simulated older order history loaded into database
+            val currentSize = _ordersList.value.size
+            val nextNum = currentSize + 1
+            val customHistType = if (nextNum % 2 == 0) "DELIVER" else "BUY"
+            val customHistItem = if (customHistType == "BUY") "【历史代购】新鲜车厘子/零食拼箱 (#$nextNum)" else "【历史寄物】重要加急商务文件及快件 (#$nextNum)"
+            val customFrom = if (customHistType == "BUY") "万得商场代售网点" else "中山南路2号智能写字楼 A座"
+            val customTo = "上海市科技园研发大楼 C座"
+            
+            repository.createErrandOrder(
+                userEmail = email,
+                type = customHistType,
+                itemName = customHistItem,
+                notes = "拉取自历史服务器备份，配送员已圆满妥投！",
+                fromAddress = customFrom,
+                toAddress = customTo,
+                tip = 8.0,
+                distance = 4.5
+            )
+            
+            _isLoadingMoreOrders.value = false
+        }
+    }
 
     init {
         startHardwareClock()
@@ -293,6 +415,147 @@ class MainViewModel(private val repository: AppRepository) : ViewModel() {
         val distanceRate = _distance.value * 2.0
         val tips = _tipFee.value
         return baseRate + distanceRate + tips
+    }
+
+    // --- Rider Chat Room States & Functions ---
+    private val _isChatOpen = MutableStateFlow(false)
+    val isChatOpen: StateFlow<Boolean> = _isChatOpen.asStateFlow()
+
+    private val _chatMessagesMap = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
+    val chatMessagesMap: StateFlow<Map<String, List<ChatMessage>>> = _chatMessagesMap.asStateFlow()
+
+    fun openChat() {
+        _isChatOpen.value = true
+    }
+
+    fun closeChat() {
+        _isChatOpen.value = false
+    }
+
+    fun getChatMessagesForOrder(orderId: String): List<ChatMessage> {
+        val currentMap = _chatMessagesMap.value
+        if (!currentMap.containsKey(orderId)) {
+            val initialMessage = ChatMessage(
+                sender = "RIDER",
+                content = "您好！我是本次为您服务的同城配送员王伟。我的装备已经消杀完毕，配带保温配送箱为您保驾护航！您想发语音或拍照补充说明都可以，我会尽快安全送达哈！",
+                timestamp = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            )
+            val updated = currentMap.toMutableMap()
+            updated[orderId] = listOf(initialMessage)
+            _chatMessagesMap.value = updated
+        }
+        return _chatMessagesMap.value[orderId] ?: emptyList()
+    }
+
+    fun sendTextMessage(orderId: String, text: String) {
+        if (text.isBlank()) return
+        val timeNow = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val userMsg = ChatMessage(
+            sender = "USER",
+            content = text,
+            type = "TEXT",
+            timestamp = timeNow
+        )
+        appendChatMessage(orderId, userMsg)
+        
+        viewModelScope.launch {
+            delay(1500)
+            val replyText = when {
+                text.contains("快") || text.contains("等") -> "好的，收到！正在加紧运送，绝对安全且快速，请您放心！"
+                text.contains("电话") || text.contains("门牌") || text.contains("楼") -> "收到您的指定信息，我一会快到时电话通知或者无接触放门口！"
+                else -> "收到您的消息！同城直驱，正在极速派送中，顺路绝不耽误时间！"
+            }
+            val riderMsg = ChatMessage(
+                sender = "RIDER",
+                content = replyText,
+                type = "TEXT",
+                timestamp = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            )
+            appendChatMessage(orderId, riderMsg)
+        }
+    }
+
+    fun sendVoiceMessage(orderId: String, durationSec: Int) {
+        val timeNow = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val userMsg = ChatMessage(
+            sender = "USER",
+            content = "[语音消息]",
+            type = "VOICE",
+            timestamp = timeNow,
+            voiceDurationSec = durationSec
+        )
+        appendChatMessage(orderId, userMsg)
+
+        viewModelScope.launch {
+            delay(1500)
+            val riderMsg = ChatMessage(
+                sender = "RIDER",
+                content = "[语音回复]",
+                type = "VOICE",
+                timestamp = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                voiceDurationSec = 5
+            )
+            appendChatMessage(orderId, riderMsg)
+        }
+    }
+
+    fun sendImageMessage(orderId: String, imageUrl: String) {
+        val timeNow = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val userMsg = ChatMessage(
+            sender = "USER",
+            content = "[图片消息]",
+            type = "IMAGE",
+            timestamp = timeNow,
+            mediaUrl = imageUrl
+        )
+        appendChatMessage(orderId, userMsg)
+
+        viewModelScope.launch {
+            delay(1800)
+            val riderMsg = ChatMessage(
+                sender = "RIDER",
+                content = "您发给我的实物照片已经收到！已确认物品状态，将严格按照配送规范给您送过去！",
+                type = "TEXT",
+                timestamp = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            )
+            appendChatMessage(orderId, riderMsg)
+        }
+    }
+
+    private fun appendChatMessage(orderId: String, message: ChatMessage) {
+        val currentMap = _chatMessagesMap.value.toMutableMap()
+        val list = currentMap[orderId]?.toMutableList() ?: mutableListOf()
+        list.add(message)
+        currentMap[orderId] = list
+        _chatMessagesMap.value = currentMap
+    }
+
+    fun toggleVoicePlay(orderId: String, messageId: String) {
+        val currentMap = _chatMessagesMap.value.toMutableMap()
+        val list = currentMap[orderId]?.toMutableList() ?: return
+        val index = list.indexOfFirst { it.id == messageId }
+        if (index != -1) {
+            val msg = list[index]
+            if (msg.type == "VOICE") {
+                list[index] = msg.copy(isPlaying = !msg.isPlaying)
+                currentMap[orderId] = list
+                _chatMessagesMap.value = currentMap
+                
+                if (list[index].isPlaying) {
+                    viewModelScope.launch {
+                        delay((msg.voiceDurationSec ?: 3) * 1000L)
+                        val listLater = _chatMessagesMap.value[orderId]?.toMutableList() ?: return@launch
+                        val idxLater = listLater.indexOfFirst { it.id == messageId }
+                        if (idxLater != -1) {
+                            listLater[idxLater] = listLater[idxLater].copy(isPlaying = false)
+                            val mapDone = _chatMessagesMap.value.toMutableMap()
+                            mapDone[orderId] = listLater
+                            _chatMessagesMap.value = mapDone
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override fun onCleared() {
